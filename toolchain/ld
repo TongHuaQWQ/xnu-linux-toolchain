@@ -1,5 +1,90 @@
 #!/usr/bin/env bash
 # Wrapper for cctools-port's Apple ld. `bootstrap.sh` installs the cctools
 # tree under $PREFIX/cctools; this script lives in $PREFIX/bin.
+# 1. Upstream clang drops -rdynamic under -static on Darwin, so pass
+#    -export_dynamic on -kernel links when no -exported_symbols_list is given.
+# 2. cctools ld64 writes cpusubtype 0x80000002 for arm64e -kernel, whereas
+#    Xcode ld-prime writes 0xc0000002 (CPU_SUBTYPE_PTRAUTH_ABI | KERNEL);
+#    DarwinBoot requires com.apple.kernel subtype == collection subtype.
 PREFIX="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec "$PREFIX/cctools/bin/ld" "$@"
+is_kernel=0
+has_exp_list=0
+has_export_dyn=0
+out_file=""
+alias_file=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out_file="$a"
+  [ "$prev" = "-alias_list" ] && alias_file="$a"
+  [ "$a" = "-kernel" ] && is_kernel=1
+  [ "$a" = "-exported_symbols_list" ] && has_exp_list=1
+  [ "$a" = "-export_dynamic" ] && has_export_dyn=1
+  prev="$a"
+done
+if [ "$is_kernel" = 1 ] && [ "$has_exp_list" = 0 ] && [ "$has_export_dyn" = 0 ]; then
+  "$PREFIX/cctools/bin/ld" -export_dynamic "$@"
+else
+  "$PREFIX/cctools/bin/ld" "$@"
+fi
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$is_kernel" = 1 ] && [ -n "$out_file" ] && [ -f "$out_file" ]; then
+  python3 - "$out_file" "$alias_file" <<'PY'
+import struct, sys
+p = sys.argv[1]
+alias_path = sys.argv[2] if len(sys.argv) > 2 else ""
+with open(p, 'r+b') as f:
+    hdr = f.read(32)
+    if len(hdr) == 32:
+        magic, cpu, sub, ft, ncmds, sizeofcmds, flags, res = struct.unpack('<8I', hdr)
+        if magic == 0xfeedfacf and cpu == 0x0100000c and sub == 0x80000002 and ft == 2:
+            f.seek(8)
+            f.write(struct.pack('<I', 0xc0000002))
+        if magic == 0xfeedfacf and alias_path:
+            aliases = {}
+            with open(alias_path, 'r', encoding='utf-8', errors='replace') as af:
+                for line in af:
+                    parts = line.split()
+                    if len(parts) >= 2 and not parts[0].startswith('#'):
+                        aliases[parts[1]] = parts[0]
+            if aliases:
+                f.seek(32)
+                cmds = f.read(sizeofcmds)
+                off = 0
+                symoff = nsyms = stroff = strsize = 0
+                for _ in range(ncmds):
+                    cmd, cmdsize = struct.unpack_from('<II', cmds, off)
+                    if cmd == 0x2: # LC_SYMTAB
+                        symoff, nsyms, stroff, strsize = struct.unpack_from('<4I', cmds, off + 8)
+                        break
+                    off += cmdsize
+                if symoff and nsyms and stroff and strsize:
+                    f.seek(stroff)
+                    strs = f.read(strsize)
+                    f.seek(symoff)
+                    syms_raw = bytearray(f.read(nsyms * 16))
+                    targets = {}
+                    for i in range(nsyms):
+                        strx, n_type, n_sect, n_desc, n_value = struct.unpack_from('<IBBHQ', syms_raw, i * 16)
+                        if (n_type & 0xe0) == 0 and (n_type & 0x0e) == 0x0e and n_sect != 0 and strx < strsize:
+                            end = strs.find(b'\x00', strx)
+                            name = strs[strx:end].decode('utf-8', 'replace')
+                            if name not in targets:
+                                targets[name] = (n_sect, n_value)
+                    changed = 0
+                    for i in range(nsyms):
+                        strx, n_type, n_sect, n_desc, n_value = struct.unpack_from('<IBBHQ', syms_raw, i * 16)
+                        if (n_type & 0xe0) == 0 and (n_type & 0x0e) == 0x0e and n_sect != 0 and strx < strsize:
+                            end = strs.find(b'\x00', strx)
+                            name = strs[strx:end].decode('utf-8', 'replace')
+                            tgt = aliases.get(name)
+                            if tgt and tgt in targets:
+                                t_sect, t_val = targets[tgt]
+                                if n_sect != t_sect or n_value != t_val:
+                                    struct.pack_into('<IBBHQ', syms_raw, i * 16, strx, n_type, t_sect, n_desc, t_val)
+                                    changed += 1
+                    if changed:
+                        f.seek(symoff)
+                        f.write(syms_raw)
+PY
+fi
+exit "$rc"

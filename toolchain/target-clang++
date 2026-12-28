@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# C++ variant of target-clang. A command carrying -mmacosx-version-min is a host-tool build (XNU's
-# SETUP makefiles); hand it to the host compiler.
 for a in "$@"; do
     case "$a" in
         -mmacosx-version-min=*)
@@ -10,28 +8,37 @@ done
 args=(); target=(); arch=""
 while [ $# -gt 0 ]; do
     case "$1" in
+        -mno-implicit-sme) shift;;
         -arch) arch="$2"; shift 2;;
         -target) target=(-target "$2"); shift 2;;
         -target=*) target=("$1"); shift;;
         *) args+=("$1"); shift;;
     esac
 done
+ios_ver="${UNIXNU_IOS_VERSION:-27.0}"
 if [ ${#target[@]} -eq 0 ]; then
     case "$arch" in
-        arm64e) target=(-target arm64e-apple-ios17.0);;
-        *)      target=(-target arm64-apple-ios17.0);;
+        arm64e) target=(-target "arm64e-apple-ios${ios_ver}");;
+        *)      target=(-target "arm64-apple-ios${ios_ver}");;
     esac
 fi
+arm64e_extra=()
+case "$arch ${target[*]}" in
+    *arm64e*)
+        arm64e_extra=(-fptrauth-function-pointer-type-discrimination);;
+esac
 link=1
 for a in "${args[@]}"; do
     case "$a" in -c|-E|-S|-M|-fsyntax-only) link=0;; esac
 done
+if [ $link = 0 ]; then
+    case "$arch ${target[*]}" in
+        *arm64e*) arm64e_extra+=(-Xclang -fptrauth-block-descriptor-pointers);;
+    esac
+fi
 if [ $link = 1 ]; then
     args=(--ld-path="$(dirname "$0")/ld" "${args[@]}")
 fi
-# The kernel and its drivers build with -Werror under Xcode's clang. A newer
-# upstream clang adds diagnostics those sources were never adjusted for;
-# silence exactly those rather than touch the project.
 WNO=(
   -Wno-missing-designated-field-initializers
   -Wno-unused-but-set-global
@@ -44,6 +51,7 @@ WNO=(
   -Wno-suggest-override
   -Wno-suggest-destructor-override
   -Wno-unnecessary-virtual-specifier
+  -Wno-shadow-header
   -Wno-unknown-warning-option
 )
-exec "${XNU_LINUX_CLANG:-clang++}" "${target[@]}" "${args[@]}" "${WNO[@]}"
+exec "${XNU_LINUX_CLANG:-/usr/bin/clang++}" "${target[@]}" "${arm64e_extra[@]}" -mllvm -disable-atexit-based-global-dtor-lowering "${args[@]}" "${WNO[@]}"
