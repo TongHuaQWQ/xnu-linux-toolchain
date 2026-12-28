@@ -10,7 +10,7 @@ sdk="${UNIXNU_SDKROOT:-$PWD/.cache/fakeroot}"
 tool=""
 find=0
 case "${1:-}" in
-  -version|--version) exec /usr/sbin/clang --version;;
+  -version|--version) exec "${XNU_LINUX_CLANG:-clang}" --version;;
 esac
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,12 +38,12 @@ resolve() {
     iig) echo "$UNIXNU_SHIM/iig";;
     strip|lipo|otool|nm|libtool|nmedit|codesign_allocate|ar|ranlib) echo "$UNIXNU_SHIM/$1";;
     unifdef) echo "$UNIXNU_SHIM/unifdef";;
-    dsymutil) echo /usr/sbin/dsymutil;;
+    dsymutil) command -v dsymutil 2>/dev/null || return 1;;
     git) echo /usr/bin/git;;
     python3) echo /usr/bin/python3;;
-    flex) echo /usr/sbin/flex;;
-    bison) echo /usr/sbin/bison;;
-    gm4) echo /usr/sbin/m4;;
+    flex) command -v flex || return 1;;
+    bison) command -v bison || return 1;;
+    gm4) command -v m4 || command -v gm4 || return 1;;
     codesign_allocate) echo "$UNIXNU_SHIM/codesign_allocate";;
     codesign) echo "$UNIXNU_SHIM/codesign";;
     scan-build|ctf_insert|ctfconvert|ctfmerge|ctfdump|docc) return 1;;

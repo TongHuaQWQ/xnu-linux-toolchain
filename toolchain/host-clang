@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# Host tools run on Linux: drop the Darwin-only flags XNU's SETUP makefiles pass.
+# Host tools run on Linux: drop the Darwin-only flags XNU's SETUP makefiles pass
+# and link with the system ELF linker (the shims put Apple's ld64 first on PATH).
 cxx=clang
 case "$(basename "$0")" in *++*) cxx=clang++;; esac
 args=()
+link=1
 while [ $# -gt 0 ]; do
     case "$1" in
         -isysroot) shift 2;;
         -mmacosx-version-min=*|-mios-version-min=*|-miphoneos-version-min=*) shift;;
+        -mno-implicit-sme) shift;;
         -arch) shift 2;;
         -target) shift 2;;
         -target=*) shift;;
         -framework) shift 2;;
         -F*) shift;;
+        -c|-E|-S|-M|-fsyntax-only) link=0; args+=("$1"); shift;;
         *) args+=("$1"); shift;;
     esac
 done
-exec "${XNU_LINUX_CLANG:-$cxx}" "${args[@]}"
+extra=()
+if [ $link = 1 ]; then
+    extra=(--ld-path=/usr/bin/ld)
+fi
+exec "${XNU_LINUX_CLANG:-$cxx}" "${extra[@]}" "${args[@]}"
