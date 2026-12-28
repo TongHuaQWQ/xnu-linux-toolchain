@@ -33,7 +33,9 @@ for a in "${args[@]}"; do
 done
 if [ $link = 0 ]; then
     case "$arch ${target[*]}" in
-        *arm64e*) arm64e_extra+=(-Xclang -fptrauth-block-descriptor-pointers);;
+        # Older upstream clangs enable the arm64e ptrauth ABI but only newer
+        # ones define __PTRAUTH_INTRINSICS__, which the XNU SDK ptrauth.h tests.
+        *arm64e*) arm64e_extra+=(-Xclang -fptrauth-block-descriptor-pointers -D__PTRAUTH_INTRINSICS__=1);;
     esac
 fi
 if [ $link = 1 ]; then
