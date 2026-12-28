@@ -352,6 +352,7 @@ def name_of_file(header):
 
 
 def _strip_top_const(t):
+    t = re.sub(r'([*&])\s+[A-Za-z_]\w*$', r'\1', t.strip())
     return re.sub(r'\s+const$', '', t.strip()).strip()
 
 
@@ -362,6 +363,7 @@ def _param_types(params):
         part = part.strip()
         if not part or part == 'void':
             continue
+        part = re.sub(r'\[[^\]]*\]', '', part)
         ident = re.findall(r'[A-Za-z_][A-Za-z0-9_]*', part)
         name = ident[-1] if ident else ''
         types.append(part[:part.rfind(name)].strip() if name else part)
@@ -374,6 +376,7 @@ def _arg_names(params):
         part = part.strip()
         if not part or part == 'void':
             continue
+        part = re.sub(r'\[[^\]]*\]', '', part)
         ident = re.findall(r'[A-Za-z_][A-Za-z0-9_]*', part)
         names.append(ident[-1] if ident else 'arg%d' % len(names))
     return names
@@ -393,13 +396,18 @@ def emit_forwarders(definition, order, merged, impl_defs, method_defs,
     # the kernel's own header is what defines the class; the generated
     # DriverKit header only augments it
     kernel_hdr = Path(definition).parent.parent / 'IOKit' / f'{stem}.h'
+    hdr_inc = (f'<DriverKit/{stem}.h>' if Path(definition).parent.name == 'DriverKit'
+               else f'"{stem}.h"')
     primary = (f'<IOKit/{stem}.h>' if kernel_hdr.is_file()
-               else f'<DriverKit/{stem}.h>')
+               else hdr_inc)
     out = [f'/* generated from {Path(definition).name} by the Linux iig shim */\n',
-           f'#include <DriverKit/{stem}.h>\n',
+           f'#include {hdr_inc}\n',
            f'#include {primary}\n',
            '#include <IOKit/IORPC.h>\n'
            '#include <IOKit/IOReturn.h>\n\n']
+    raw_iig = Path(definition).read_text(errors='ignore')
+    for m in re.finditer(r'@iig\s+implementation\b(.*?)@iig\s+end', raw_iig, re.S):
+        out.append(m.group(1).strip() + '\n\n')
     for cls in order:
         out.extend(_class_forwarders(cls, merged[cls], impl_defs, method_defs,
                                   lookup_annots(cls) if lookup_annots else None,
