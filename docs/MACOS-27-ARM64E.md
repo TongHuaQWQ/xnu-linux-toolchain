@@ -41,3 +41,10 @@ Apple Clang 提供了私有内置函数 `__builtin_load_member_function_pointer`
   - 本地完整编译 + LTO + `XnuPrelink`（0 unresolved / 0 stubbed）
   - 突破 50% 进度条并进入完整 macOS 27.3 图形桌面（Finder、Dock、控制中心、系统设置）
   - 原生触控指针/点击/拖拽、Adreno 732 Metal 渲染、SM7675 ADSP + PMIC GLINK 电池与充电显示
+
+## Ubuntu 24.04 / GitHub Actions CI Notes (Clang 18+)
+
+- **libdispatch `-Werror` compatibility**: Clang 18+ raises `-Wcast-function-type-mismatch` in `swift-corelibs-libdispatch` (`data.c` / `apply.c`). `bootstrap.sh` strips `-Werror` from `DispatchCompilerWarnings.cmake` and passes `-Wno-cast-function-type-mismatch`.
+- **arm64e `libcc_kext_arm64e.a` stub**: `bootstrap.sh` emits a 3-symbol arm64e `libcc_kext` stub into `$PREFIX/lib/libcc_kext_arm64e.a` for non-LTO Linux XNU links.
+- **`iig-port` KERNEL PAC re-signing (`patches/iig-port-kernel-pac.patch`)**: Routes `SimpleMemberFunctionCast` through `OSMemberFunctionCast` in `KERNEL` builds so `IOService::_Dispatch` does not hit arm64e FPAC discriminator mismatches.
+- **ptrauth compat (`patches/xnu-12377/linux-ptrauth-compat.patch`)**: Guards `"authenticates-null-values"` on `__apple_build_version__` for upstream Clang compatibility.

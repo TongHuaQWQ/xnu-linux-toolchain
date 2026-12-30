@@ -140,7 +140,13 @@ log "building libdispatch + BlocksRuntime (cctools ld64 links both)"
 clone libdispatch https://github.com/apple/swift-corelibs-libdispatch.git
 (
   cd "$WORK/libdispatch"
+  # Clang 18+ flags -Wcast-function-type-mismatch in data.c / apply.c under -Werror.
+  if [ -f cmake/modules/DispatchCompilerWarnings.cmake ]; then
+    sed -i "s/-Werror//g" cmake/modules/DispatchCompilerWarnings.cmake
+  fi
   cmake -S . -B build \
+    -DCMAKE_C_FLAGS="-Wno-cast-function-type-mismatch" \
+    -DCMAKE_CXX_FLAGS="-Wno-cast-function-type-mismatch" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_C_COMPILER=clang \
@@ -197,6 +203,16 @@ for _d in architecture libkern mach; do
   cp -f "$REPO"/compat/"$_d"/*.h "$PREFIX/include/compat/$_d/"
 done
 unset _d
+
+log "building minimal arm64e libcc_kext stub"
+cat <<'EOF' > "$WORK/cc_kext_stub.c"
+int __cxa_atexit(void (*f)(void *), void *a, void *d) { (void)f; (void)a; (void)d; return 0; }
+unsigned long long __llvm_profile_get_size_for_buffer_internal(const void *a, const void *b, const void *c, const void *d, const void *e, const void *f) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f; return 0; }
+int __llvm_profile_write_buffer_internal(char *buf, const void *a, const void *b, const void *c, const void *d, const void *e, const void *f) { (void)buf;(void)a;(void)b;(void)c;(void)d;(void)e;(void)f; return 0; }
+EOF
+if clang -target arm64e-apple-ios17.0 -c "$WORK/cc_kext_stub.c" -o "$WORK/cc_kext_stub.o" 2>/dev/null; then
+  llvm-ar rcs "$PREFIX/lib/libcc_kext_arm64e.a" "$WORK/cc_kext_stub.o"
+fi
 
 log "installing shims"
 # --remove-destination: a shim may already be a symlink from a previous run,
